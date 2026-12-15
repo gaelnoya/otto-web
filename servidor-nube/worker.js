@@ -114,16 +114,21 @@ async function bankRoute(path, b, a, env, db, out, err) {
     const reads = JSON.parse(row.reads || "{}"), today = day();
     const used = reads.d === today ? reads.n : 0;
     if (used >= 4 && !b.force) return out({ error: "limit", detail: "El banco permite pocas lecturas al día. Vuelve a probar mañana." }, 429);
-    const min = day(new Date(Date.now() - 89 * 864e5)), from = /^\d{4}-\d{2}-\d{2}$/.test(b.since || "") && b.since > min ? b.since : min;
+    const min = day(new Date(Date.now() - 89 * 864e5)), partial = /^\d{4}-\d{2}-\d{2}$/.test(b.since || "") && b.since > min, from = partial ? b.since : min;
+    /* primera lectura: le pedimos al banco todo el historial que permita (strategy=longest); si no lo acepta, 90 días */
+    let longest = !partial;
     const accs = JSON.parse(row.accounts || "[]"), res = [];
     try {
       for (const acc of accs) {
         const tx = []; let ck = null, guard = 0;
-        do {
-          const q = new URLSearchParams({ date_from: from }); if (ck) q.set("continuation_key", ck);
-          const r = await eb(env, "GET", `/accounts/${encodeURIComponent(acc.uid)}/transactions?${q}`);
+        for (;;) {
+          const q = new URLSearchParams(longest ? { strategy: "longest" } : { date_from: from }); if (ck) q.set("continuation_key", ck);
+          let r;
+          try { r = await eb(env, "GET", `/accounts/${encodeURIComponent(acc.uid)}/transactions?${q}`); }
+          catch (e) { if (!longest || ck || e.status === 401 || e.status === 403) throw e; longest = false; continue; }
           tx.push(...(r.transactions || [])); ck = r.continuation_key || null;
-        } while (ck && ++guard < 20);
+          if (!ck || ++guard >= 40) break;
+        }
         let balance = null;
         try { const bl = await eb(env, "GET", `/accounts/${encodeURIComponent(acc.uid)}/balances`); const pick = (bl.balances || []).find((x) => /CLBD|ITBD|CLAV|ITAV|XPCD/.test(x.balance_type)) || (bl.balances || [])[0]; if (pick) balance = { amount: pick.balance_amount?.amount, currency: pick.balance_amount?.currency, type: pick.balance_type, date: pick.reference_date || null }; } catch (e) {}
         res.push({ uid: acc.uid, name: acc.name, iban4: acc.iban4, balance, tx: tx.map((t) => ({
@@ -137,7 +142,7 @@ async function bankRoute(path, b, a, env, db, out, err) {
       return out({ error: "bank", detail: e.detail || "El banco no responde" }, 502);
     }
     await db.prepare("UPDATE bank SET reads = ?, at = ? WHERE id = ?").bind(JSON.stringify({ d: today, n: used + 1 }), Date.now(), a.id).run();
-    return out({ from, accounts: res });
+    return out({ from: longest ? "max" : from, accounts: res });
   }
   if (path === "/v1/bank/unlink") {
     try { await eb(env, "DELETE", `/sessions/${encodeURIComponent(row.session)}`); } catch (e) {}

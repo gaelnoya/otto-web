@@ -177,14 +177,14 @@ const BankLink = {
     if (manual) toast("Pidiendo tus movimientos al banco…");
     try {
       const since = b.last ? new Date(Date.parse(b.last) - 5 * 864e5).toISOString().slice(0, 10) : "";
-      const r = await this.api("/v1/bank/tx", { since, force: !!manual });
+      const r = await this.api("/v1/bank/tx", { since, force: !!manual || !b.last });
       let added = 0, sinCat = 0, moved = 0; const newAcc = [];
       for (const ba of r.accounts || []) {
         let accId = b.map[ba.uid];
         if (!accId || !S.accounts.find((a) => a.id === accId)) {
           const nm = `Santander${ba.iban4 ? " ···" + ba.iban4 : ""}`;
-          const ex = S.accounts.find((a) => a.bank === ba.uid) || S.accounts.find((a) => bankNorm(a.name) === bankNorm(nm));
-          if (ex) accId = ex.id; else { accId = uid("acc_"); S.accounts.push({ id: accId, name: nm, kind: "liquid", opening: 0, bank: ba.uid }); newAcc.push(nm); }
+          const ex = S.accounts.find((a) => a.bank === ba.uid) || S.accounts.find((a) => bankNorm(a.name) === bankNorm(nm)) || S.accounts.find((a) => !a.bank && bankNorm(a.name) === "santander");
+          if (ex) { accId = ex.id; ex.bank = ba.uid; if (bankNorm(ex.name) === "santander") ex.name = nm; } else { accId = uid("acc_"); S.accounts.push({ id: accId, name: nm, kind: "liquid", opening: 0, bank: ba.uid }); newAcc.push(nm); }
           b.map[ba.uid] = accId;
         }
         const rows = (ba.tx || []).filter((t) => (!t.status || t.status === "BOOK") && t.date && t.amount != null).map((t) => {
@@ -207,7 +207,8 @@ const BankLink = {
         if (ba.balance && ba.balance.amount != null) { const acc = S.accounts.find((a) => a.id === accId), want = Math.round(parseFloat(ba.balance.amount) * 100); S.tx.sort((x, y) => y.date.localeCompare(x.date)); const have = Econ.value(S, acc, "9999-12-31"); acc.opening += want - have; acc.bankBalance = want; acc.bankAt = new Date().toISOString(); }
       }
       S.tx.sort((x, y) => y.date.localeCompare(x.date));
-      b.last = TODAY; b.linked = true; b.at = new Date().toISOString();
+      b.last = TODAY; b.linked = true; b.at = new Date().toISOString(); delete b.full;
+      if (r.accounts?.length) { const ds = r.accounts.flatMap((a) => (a.tx || []).map((t) => t.date)).filter(Boolean).sort(); if (ds.length && (!b.oldest || ds[0] < b.oldest)) b.oldest = ds[0].slice(0, 10); }
       commit(added ? `${added} movimientos nuevos del banco${moved ? `, ${moved} ${moved === 1 ? "traspaso" : "traspasos"}` : ""}${sinCat ? `. ${sinCat} sin categoría` : ""}.` : manual ? "El banco no tiene movimientos nuevos." : undefined);
       if (added && !manual) Otto.show({ lvl: "tip", title: "Tus movimientos del banco", text: `He traído ${added} movimientos nuevos del Santander y los he ordenado${sinCat ? `; ${sinCat} no sé dónde van, ¿me ayudas?` : "."}`, go: "economy-movimientos", next: false });
       if (newAcc.length) toast(`Cuenta nueva en Patrimonio: ${newAcc.join(", ")}`);
@@ -226,7 +227,10 @@ const BankLink = {
       if (ret === "ok") { this.st().linked = true; save(); toast("Santander conectado. Traigo tus movimientos…"); return this.sync(true); }
       return toast("No se pudo conectar el banco: " + (q.get("motivo") || "inténtalo otra vez").slice(0, 160));
     }
-    if (this.st().linked && this.st().last !== TODAY && this.creds()) this.sync(false);
+    const b = this.st();
+    if (b.linked && b.last !== TODAY && this.creds()) return this.sync(false);
+    /* si el servidor tiene el banco conectado pero este Otto no lo sabe (p. ej. tras reiniciar los datos), lo retoma solo */
+    if (!b.linked && !b.last && b.checked !== TODAY && this.creds()) { b.checked = TODAY; const s = await this.status(); if (s.linked) { b.linked = true; return this.sync(false); } save(); }
   },
 };
 async function bankLinkPanel() {
@@ -239,13 +243,14 @@ async function bankLinkPanel() {
   if (s.linked !== b.linked) { b.linked = s.linked; save(); }
   const until = s.until ? new Date(s.until).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" }) : "";
   box.innerHTML = s.linked
-    ? `<div class="hstack" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div><b>Santander conectado</b> <span class="pill pos">Solo lectura</span><div class="faint" style="font-size:12px">${(s.accounts || []).map((a) => esc(a.name) + (a.iban4 ? " ···" + esc(a.iban4) : "")).join(", ")}${b.at ? " · actualizado " + new Date(b.at).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""}${until ? " · permiso hasta el " + until : ""}</div></div><div class="hstack"><button class="btn primary" data-act="bankSyncNow">Actualizar ahora</button><button class="btn ghost" data-act="bankUnlink">Desconectar</button></div></div>`
+    ? `<div class="hstack" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div><b>Santander conectado</b> <span class="pill pos">Solo lectura</span><div class="faint" style="font-size:12px">${(s.accounts || []).map((a) => esc(a.name) + (a.iban4 ? " ···" + esc(a.iban4) : "")).join(", ")}${b.at ? " · actualizado " + new Date(b.at).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""}${b.oldest ? " · historial desde el " + new Date(b.oldest + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "long" }) : ""}${until ? " · permiso hasta el " + until : ""}</div></div><div class="hstack"><button class="btn primary" data-act="bankSyncNow">Actualizar ahora</button><button class="btn" data-act="bankFull" title="Vuelve a pedir al banco todo el historial que permita. No duplica movimientos.">Traer todo el historial</button><button class="btn ghost" data-act="bankUnlink">Desconectar</button></div></div>`
     : `<div class="hstack" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div><b>Conexión automática</b><div class="faint" style="font-size:12px">Das permiso de solo lectura en la página del Santander y Otto trae tus movimientos cada día. Nunca ve tu contraseña ni puede mover dinero.</div></div><button class="btn primary" data-act="bankConnect">Conectar Santander</button></div>`;
 }
 
 /* ---------- pantalla ---------- */
 let _bank = null;
 function bankModal() {
+  if (!S.accounts.some((a) => a.kind !== "liability")) S.accounts.push({ id: uid("acc_"), name: "Santander", kind: "liquid", opening: 0 });
   const liquid = S.accounts.filter((a) => a.kind === "liquid" || a.kind === "savings");
   const def = liquid.find((a) => /santander/i.test(a.name)) || liquid[0] || S.accounts[0];
   modal("Movimientos del banco", `
@@ -320,6 +325,7 @@ document.addEventListener("input", (e) => { if (e.target.dataset?.bkname && _ban
 
 const BANK_ACT = {
   bankConnect: () => BankLink.connect(),
+  bankFull: () => { const b = BankLink.st(); b.last = ""; BankLink.sync(true).then(() => bankLinkPanel()); },
   bankSyncNow: () => { closeModal(); BankLink.sync(true); },
   bankUnlink: () => modal("Desconectar el banco", `<p style="margin:0">Otto dejará de traer movimientos del Santander. Lo que ya está en Otto se queda. Puedes volver a conectarlo cuando quieras.</p>`, `<button class="btn" data-act="close">Cancelar</button><button class="btn danger" data-act="bankUnlinkOk">Desconectar</button>`),
   bankUnlinkOk: () => { closeModal(); BankLink.disconnect(); },

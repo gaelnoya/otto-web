@@ -260,6 +260,12 @@ function buildDemo() {
   return { accounts, categories, tx, valuations, budgets, buckets, strategies, activeStrategy: "st_base", wealthStrategy, foods, recipes, meals, planStart, planWeeks: 4, plan, photos: { ...DEFAULT_PHOTOS }, _v: 6, inventory, measurements, profile, nutritionTargets, ai: { endpoint: "http://localhost:11434", model: "llama3.1:8b", temperature: 0.2, status: "unknown", readOnly: true }, settings: { currency: "EUR", lang: "es-ES", tz: "Europe/Madrid" }, demo: true };
 }
 
+/* Otto vacío: sin movimientos, comidas, mediciones ni cuentas de ejemplo. Se quedan el catálogo de alimentos, recetas y categorías */
+function buildEmpty() {
+  const b = buildDemo();
+  return { ...b, accounts: [], tx: [], valuations: [], budgets: [], meals: [], inventory: [], measurements: [], goals: [], demo: false };
+}
+
 /* ---------- economía ---------- */
 const Econ = {
   effects(t) { // devuelve [[cuenta, delta]]

@@ -264,6 +264,7 @@ function buildFromWizard() {
     planStart: mon, planWeeks: 4, plan: Nutri.defaultPlan(mon, 4), photos: { ...DEFAULT_PHOTOS }, _v: 6,
     profile: { ...base.profile, name: wz.name || "", income: inc, payday: wz.payday || 1, fixedMonthly: p.needs, weight: null, target: null },
     demo: false, ui: { ottoIntro: true },
+    ...(S.bank?.linked ? { bank: { map: {}, last: "", linked: true, full: true } } : {}),
   };
 }
 const OTTO_ACT = {

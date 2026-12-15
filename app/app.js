@@ -864,8 +864,10 @@ const ACT = {
   resetAllOk: () => {
     if (!$("#resetSure")?.checked) return;
     const keep = { profile: S.profile, ui: S.ui, ai: S.ai, theme: S.theme, currency: S.currency };
-    const n = buildDemo(); for (const [k, v] of Object.entries(keep)) if (v !== undefined) n[k] = v;
-    n._welcome = true; S = n; closeModal();
+    const n = buildEmpty(); for (const [k, v] of Object.entries(keep)) if (v !== undefined) n[k] = v;
+    /* el banco sigue conectado, pero Otto vuelve a traer todo su historial en la próxima apertura */
+    if (S.bank?.linked) n.bank = { map: {}, last: "", linked: true, full: true };
+    S = n; closeModal();
     try { localStorage.removeItem("otto-chk-avisado"); } catch (e) {}
     save(); location.hash = "inicio"; setTimeout(() => location.reload(), 1500); /* deja tiempo a la nube para subir el reinicio */
   },
